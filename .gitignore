@@ -1,0 +1,9 @@
+.DS_Store
+__pycache__/
+*.pyc
+*.bak_*
+# 添削対象の資料と添削結果は，個人情報や原著の図を含むのでコミットしない
+*.pdf
+*_corrected.tex
+# 実名などの検査リスト（リポジトリの外に置くのが原則）
+private-terms*.txt

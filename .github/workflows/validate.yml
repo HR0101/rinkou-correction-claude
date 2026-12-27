@@ -1,0 +1,34 @@
+name: validate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  validate:
+    name: プラグイン定義とスキルの検証
+    runs-on: ubuntu-latest
+    steps:
+      - name: リポジトリを取得する
+        uses: actions/checkout@v4
+
+      - name: Pythonを準備する
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: PyMuPDF がないときに導入方法を表示して失敗することを確認する
+        run: |
+          if skills/rinkou-correction/scripts/annotate_pdf.py 2> "$RUNNER_TEMP/message.txt"; then
+            echo "PyMuPDF がなくても成功終了している．導入方法を表示して失敗すべき" >&2
+            exit 1
+          fi
+          grep "pip install pymupdf" "$RUNNER_TEMP/message.txt"
+
+      - name: PyMuPDF を導入する
+        run: python3 -m pip install --quiet pymupdf
+
+      - name: プラグイン定義・スキル・個人情報の混入・一連の動作を検証する
+        run: python3 tools/validate.py

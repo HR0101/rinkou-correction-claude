@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
+  "name": "rinkou-correction",
+  "version": "1.0.0",
+  "description": "輪講の発表資料や課題のPDFを添削し，ハイライト・取り消し線・付箋を書き込んだPDFを作るスキル．規則による自動検査，本文の読解，ページ画像の目視の三つの層で確認する．",
+  "author": {
+    "name": "HR0101",
+    "url": "https://github.com/HR0101"
+  },
+  "homepage": "https://github.com/HR0101/rinkou-correction-claude",
+  "repository": "https://github.com/HR0101/rinkou-correction-claude",
+  "license": "MIT",
+  "keywords": [
+    "japanese",
+    "seminar",
+    "proofreading",
+    "pdf",
+    "latex",
+    "agent-skills"
+  ]
+}
