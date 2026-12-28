@@ -231,6 +231,9 @@ PROGRESSIVE = re.compile(
   r"(?:[一-龥々]{1,2}(?:(?![をにはがとのもへ])[ぁ-ん][ぁ-ん]?)?|(?![をにではがとのへ])[ぁ-ん]{2,3}?)[てで]い(?:る|た|ない|ます)"
 )
 CONTINUOUS_ORI = re.compile(r"(?P<stem>[一-龥々]{1,3}[ぁ-ん]?|[一-龥々]{0,3})(?P<verb>し|[べげえけせれねめ])ており(?=[，、,])")
+MUST = re.compile(r"(?P<head>[でし]?)なければならない")
+MUST_SUGGESTIONS = {"で": "である必要がある", "し": "する必要がある"}
+QUESTION = re.compile(r"の?だろうか")
 EXPRESSIBLE = re.compile(r"表せる(?!か)")
 ABLE_PHRASE = re.compile(rf"{KANA_KANJI}{{1,3}}ことができ(?:る|た|ない|ます|，)")
 
@@ -245,8 +248,9 @@ STYLE_COMMENTS = {
   "A2": "進行形を避けて現在形にする．",
   "A3": "使役を避ける．助詞も合わせて直す．",
   "A4": "可能の言い方を短くする．できることを強調しないなら，「〜する」と言い切る．",
-  "A7": "読み手への呼びかけを避けて言い切る．",
+  "A7": "読み手への呼びかけや問いかけを避けて言い切る．",
   "A10": "意味を足さない文末を削り，言い切る．",
+  "A13": "「〜する必要がある」にするか，言い切る．",
 }
 UNDERSTOOD_PHRASE = re.compile(r"ことが(?:わか|分か)る")
 
@@ -296,6 +300,10 @@ def checkStyle(page: PageText) -> list[dict]:
   def suggest(match: re.Match, kind: str) -> str:
     return activeSuggestion(match.group("stem"), kind, tailForm(match.group("tail")))
 
+  for match in MUST.finditer(page.flow):
+    add(match, "A13", "強い義務の言い方", MUST_SUGGESTIONS.get(match["head"], ""), severity="low")
+  for match in QUESTION.finditer(page.flow):
+    add(match, "A7", "問いかけ", "")
   for match in UNDERSTOOD_PHRASE.finditer(page.flow):
     add(match, "A10", "冗長な文末", "", type="strikeout")
   for match in EXPRESSIBLE.finditer(page.flow):
@@ -385,11 +393,16 @@ def checkCounters(page: PageText, terminology: dict) -> list[dict]:
   pattern = re.compile(rf"(?<!第)(?<!第 )(?<![0-9A-Za-z.,/=+×−\-^)])(?P<number>10|[1-9]) ?(?P<counter>{names})")
   for match in pattern.finditer(page.flow):
     before = page.flow[:match.start()]
-    if re.search(r"[A-Za-z0-9=+×−\-<>≤≥] $", before):
+    # 「図2.3 2値信号」「2.3.1 2値信号」のような，番号の後の見出しは数式とみなさない
+    isHeading = re.search(r"(?<![0-9A-Za-z.])[0-9]+(?:\.[0-9]+)+ $", before)
+    if re.search(r"[A-Za-z0-9=+×−\-<>≤≥] $", before) and not isHeading:
       continue
     number, counter = match.group("number"), match.group("counter")
     # 縦に組んだ分数や根号の下の「2 倍」は，数式の一部とみなす
     if counter == "倍" and re.search(r"[0-9√/]\s*$", before):
+      continue
+    # 代数の「2元の体」は，二値とは別の用語である
+    if counter == "元" and re.match(r" ?の? ?体", page.flow[match.end():]):
       continue
     isTen = number == "10"
     suggestion = KANJI_NUMBERS[number] + (counter if isTen and counter != "つ" else "" if isTen else counters[counter])
@@ -402,22 +415,41 @@ def checkCounters(page: PageText, terminology: dict) -> list[dict]:
 # 章，節，図表などの番号は，参照先と同じ算用数字のままにする
 ORDINAL = re.compile(r"第 ?(?P<number>10|[1-9])(?![0-9.]| ?[章節版部巻図表式])")
 FRACTION = re.compile(r"(?<![0-9.])(?P<lower>10|[1-9]) ?分の ?(?P<upper>10|[1-9])(?![0-9.])")
-BINARY = re.compile(r"(?<![0-9A-Za-z.,/=+×−\-^)])2 ?値")
+# ビットは単位として扱うので，前の数は算用数字にする．「単一ビット」の「一」は数ではない
+BIT_COUNT = re.compile(r"(?<![単同唯統第一二三四五六七八九十])(?P<number>[一二三四五六七八九十]) ?ビット")
 
 
 def checkOrdinals(page: PageText) -> list[dict]:
-  """順序，分数，「2値」に使っている算用数字を探す．"""
+  """順序と分数の算用数字と，「ビット」の前の漢数字を探す．"""
   suggestions = (
     (ORDINAL, lambda match: "第" + KANJI_NUMBERS[match["number"]]),
     (FRACTION, lambda match: f"{KANJI_NUMBERS[match['lower']]}分の{KANJI_NUMBERS[match['upper']]}"),
-    (BINARY, lambda match: "二値"),
   )
+  arabic = {kanji: number for number, kanji in KANJI_NUMBERS.items()}
   findings: list[dict] = []
   for pattern, suggest in suggestions:
     for match in pattern.finditer(page.flow):
       appendFinding(findings, findingAt(
         page, *match.span(), "個数の表記", "B4", "言葉として使う数は漢数字で書く．", suggestion=suggest(match),
       ))
+  for match in BIT_COUNT.finditer(page.flow):
+    appendFinding(findings, findingAt(
+      page, *match.span(), "個数の表記", "B4", "単位の「ビット」に付く数は算用数字で書く．",
+      suggestion=f"{arabic[match['number']]} ビット",
+    ))
+  return findings
+
+
+SECTION_ITEM = re.compile(r"(?<![0-9.])(?P<number>[0-9]+(?:\.[0-9]+)+) ?項")
+
+
+def checkSectionNames(page: PageText) -> list[dict]:
+  """「3.2.2項」のように，節を「項」と呼んでいる箇所を探す．"""
+  findings: list[dict] = []
+  for match in SECTION_ITEM.finditer(page.flow):
+    appendFinding(findings, findingAt(
+      page, *match.span(), "用語", "B1", "参照先は「節」と呼ぶ．", suggestion=f"{match['number']}節",
+    ))
   return findings
 
 
@@ -472,6 +504,49 @@ def checkSplitSentences(page: PageText) -> list[dict]:
   return findings
 
 
+# 字下げの量は，文字の大きさの何倍かで測る．これより大きいずれは，中央ぞろえや箇条書きとみなす
+INDENT_MIN = 0.6
+INDENT_MAX = 1.6
+# 左端の位置は，これより長い和文の行だけから決める
+BODY_LINE_LENGTH = 25
+
+
+def bodyLeft(pages: list[PageText]) -> int | None:
+  """本文の左端の位置を返す．"""
+  positions = Counter(
+    round(row.bbox[0]) for page in pages for row in pdf_text.visualLines(page)
+    if len(row.text) > BODY_LINE_LENGTH and CJK_CHAR.search(row.text)
+  )
+  return positions.most_common(1)[0][0] if positions else None
+
+
+def checkIndents(pages: list[PageText]) -> list[dict]:
+  """別行の式のすぐ後で，字下げしている行を探す．"""
+  findings: list[dict] = []
+  left = bodyLeft(pages)
+  if left is None:
+    return findings
+  for page in pages:
+    rows = pdf_text.visualLines(page)
+    for previous, row in zip(rows, rows[1:]):
+      isEquation = not CJK_CHAR.search(previous.text) and (
+        "=" in previous.text or any(page.chars[index].isMath for index in previous.indexes)
+      )
+      indent = (row.bbox[0] - left) / row.size
+      isItem = re.match(r"[(（•・]|[0-9]+[.．)]", row.text)
+      if not isEquation or isItem or not CJK_CHAR.search(row.text) or not INDENT_MIN < indent < INDENT_MAX:
+        continue
+      indexes = sorted(row.indexes[:2])
+      finding = makeFinding(
+        "字下げ", "G1",
+        "式のすぐ後の行は字下げしない（TeX では，式の後の空行を消すか \\noindent を付ける）．原著で段落が変わるところなら，このままでよい．",
+        page=page.number, **pdf_text.describeChars(page, indexes),
+      )
+      finding["_order"] = indexes[0]
+      findings.append(finding)
+  return findings
+
+
 QUOTED = re.compile(r"「[^「」\n]{1,20}」")
 DOUBLE_QUOTED = re.compile(r"“(?P<inner>[^“”\n]{1,80})”")
 # 英語の3語以上は，文献の題名とみなす
@@ -488,7 +563,7 @@ CHANNEL_NAMES = {"I", "Q"}
 # 「T s」のように，変数の後ろに置く単位
 UNIT_NAMES = set("sVWJKmA")
 SLANTED_FONT = re.compile(r"Ital|Obli|Slant|CMTI|SFTI|TI[0-9]", re.I)
-BOLD_FONT = re.compile(r"Bold|-Bo|CMBX|SFBX|BX[0-9]", re.I)
+BOLD_FONT = re.compile(r"Bold|-Bo|CMBX|SFBX|SFRB|BX[0-9]", re.I)
 FIGURE_FONT = re.compile(r"Hira|Helvetica|Arial", re.I)
 
 
@@ -913,6 +988,11 @@ TEX_LINE_RULES = (
   ("D7", "図への文字の配置", re.compile(r"\\put\s*\("), "訳語は作図ソフトで図に書き込む"),
   ("D8", "改ページ", re.compile(r"\\(?:newpage|clearpage|pagebreak)\b"), "余白ができるなら外し，図の大きさで調整する"),
   ("D1", "句読点", re.compile(r"[、。]"), "全角の「，」「．」に置き換える"),
+  ("D15", "単位の前の空白", re.compile(
+    # 1文字の単位は，斜体の変数（帯域幅の W など）と紛れるので，立体にする命令の中だけを調べる
+    r"[0-9]\$?[ ~]*\$?(?:(?:\\(?:mathrm|text)\{)?(?:dB|[kMG]?Hz|[kMG]?bit/s|ms)(?![A-Za-z])|\\(?:mathrm|text)\{[ ~]*m?[VWJs]\})"
+  ),
+   "数値と単位の間に \\, を入れる（例：3\\,dB）"),
   ("D11", "キャプション", re.compile(r"\\caption(?:\[[^\]]*\])?\{.*[．。]\s*\}(?=\s*(?:$|\\label))"), "キャプションの終わりに句点を付けない"),
 )
 
@@ -975,8 +1055,8 @@ def detectMode(document: Document) -> tuple[str, str, str]:
   name = document.path.stem
   if re.search(r"kadai|課題|宿題|homework", name, re.I):
     return "kadai", "high", "ファイル名に課題を表す語がある"
-  if re.match(r"^\d+(?:\.\d+)+\s*[-–—~〜_]", name):
-    return "rinkou", "high", "ファイル名が節番号の範囲で始まる"
+  if re.search(r"(?<![\d.])\d+(?:\.\d+)+\s*[-–—~〜_]", name):
+    return "rinkou", "high", "ファイル名に節番号の範囲がある"
   firstPage = document.pages[0].compact
   match = re.search(r"(?:今回の|本|この)課題|課題(?:文|[0-9０-９])|宿題", firstPage)
   if match:
@@ -1001,9 +1081,9 @@ def runChecks(document: Document, mode: str, texPath: Path | None) -> list[dict]
     findings += checkEnglishNotes(page) + checkReferences(page) + checkShortLines(page)
     findings += checkQuotes(page) + checkUprightVariables(page) + checkCaptions(page)
     findings += checkDashes(page) + checkTranslationLists(page) + checkSplitSentences(page)
-    findings += checkOrdinals(page) + checkEquationReferences(page)
+    findings += checkOrdinals(page) + checkEquationReferences(page) + checkSectionNames(page)
   findings += checkVariants(pages, terminology)
-  findings += checkAbbreviations(pages, terminology)
+  findings += checkAbbreviations(pages, terminology) + checkIndents(pages)
   if mode == "kadai":
     findings += checkDrawingRequest(document)
   if replaceAll:

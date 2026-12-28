@@ -342,7 +342,7 @@ DUMMY_PAGES = (
     fullLine("C = AB と書く積と，次のページに続く多入力多出力（MIMO: Multiple-Input"),
   ),
   (
-    fullLine("Multiple-Output）を使う"),
+    fullLine("Multiple-Output）を使う．図2.1 4値の波形と，2元の体は正でなければならない"),
     fullLine("符号間干渉（ISI: Intersymbol Interference）を扱う．符号間干渉は"),
     fullLine("信号対雑音比（signal-to-noise ratio; SNR）で決まる、値は大きい。"),
     fullLine("もう一度，符号間干渉（ISI: Intersymbol Interference）と書く"),
@@ -375,7 +375,7 @@ DUMMY_PAGES = (
     "",
     "w = az + d",
     "",
-    "ここで，定数は正とする．結果は次の値",
+    "　ここで，2.4.1項の定数は正とする．三ビットの値は何だろうか．単一ビットの値",
     "となる場合がある．",
   ),
 )
@@ -404,6 +404,7 @@ DUMMY_TEX = r"""\documentclass{jsarticle}
 \begin{quote}
 \textbf{周期}．説明の文．
 \end{quote}
+値は 7dB と $5\mathrm{V}$ と 40\,dB である．$2W$，$1/2W$，$2V_p$，$N_0 W$，$3\,\mathrm{V}$ は数えない．
 \caption{架空の波形．}
 \caption{架空の入力．架空の出力}
 \end{document}
@@ -450,10 +451,12 @@ def checkDetection(data: dict) -> None:
     ("C3", 2, "信号対雑音比（signal-to-noise ratio; SNR）", "信号対雑音比（SNR: Signal-to-Noise Ratio）"),
     ("D1", 2, "、", "，"), ("D1", 2, "。", "．"), ("D2", 2, "図2.3", ""), ("D9", 2, "式(??)", ""),
     ("A1", 2, "避けられない", ""), ("A7", 2, "注意されたい", "注意する"), ("C2", 2, "差動位相偏移変調", "DPSK"),
-    ("B1", 2, "不均一", "非一様"), ("B1", 2, "均一", "一様"), ("B4", 2, "2倍", "二倍"), ("B4", 2, "3段目", "三段目"),
+    ("B1", 2, "不均一", "非一様"), ("B1", 2, "均一", "一様"), ("B4", 2, "2倍", "二倍"), ("B4", 2, "4値", "四値"),
+    ("A13", 2, "でなければならない", "である必要がある"), ("B4", 2, "3段目", "三段目"),
     ("D10", 2, "「急変」", ""), ("E9", 2, "L", ""),
     ("A2", 3, "示しており", "示し"), ("A2", 3, "述べており", "述べ"), ("A4", 3, "表せる", "表す"),
-    ("B4", 3, "第1", "第一"), ("B4", 3, "4分の1", "四分の一"), ("B4", 3, "2値", "二値"), ("B4", 3, "3行目", "三行目"),
+    ("B4", 3, "第1", "第一"), ("B4", 3, "4分の1", "四分の一"), ("B4", 3, "2値", "二値"), ("B4", 3, "三ビット", "3 ビット"),
+    ("B1", 3, "2.4.1項", "2.4.1節"), ("A7", 3, "だろうか", ""), ("G1", 3, "ここ", ""), ("B4", 3, "3行目", "三行目"),
     ("D13", 3, "次式", ""), ("D6", 3, "“強調”", ""), ("B1", 3, "バンドパス", "帯域通過"), ("A10", 3, "ことがわかる", ""), ("D14", 3, "――", ""),
     ("B1", 3, "検出器", "検波器"), ("B1", 3, "零", "ゼロ"), ("F15", 3, "（Input: 入力，Output: 出力）", ""),
     ("E10", 3, "と表", ""), ("E10", 3, "および", ""),
@@ -468,12 +471,12 @@ def checkDetection(data: dict) -> None:
   for rule, target in (("E9", "L"), ("B1", "均一"), ("B1", "検出器"), ("B1", "零")):
     if [item["target"] for item in data["findings"] if item["rule"] == rule].count(target) != 1:
       fail(f"check_correction.py の {rule}「{target}」が1件になっていない（対象外の箇所まで候補にしている）")
-  counts = {rule: sum(item["rule"] == rule for item in data["findings"]) for rule in ("E10", "D14", "F15", "D6", "D13")}
-  if counts != {"E10": 2, "D14": 2, "F15": 1, "D6": 1, "D13": 1}:
+  counts = {rule: sum(item["rule"] == rule for item in data["findings"]) for rule in ("E10", "D14", "F15", "D6", "D13", "G1", "A7")}
+  if counts != {"E10": 2, "D14": 2, "F15": 1, "D6": 1, "D13": 1, "G1": 1, "A7": 2}:
     fail(f"check_correction.py の候補の数が違う: {counts}")
   if any(item["rule"] == "E9" and item["target"] != "L" for item in data["findings"]):
     fail("check_correction.py が，単位，付録の記号，成分の名前を立体の変数とみなしている")
-  for word in ("現れる", "維持", "同時", "サンプリング", "，", "．", "位相偏移変調", "2進", "第2"):
+  for word in ("現れる", "維持", "同時", "サンプリング", "，", "．", "位相偏移変調", "2進", "第2", "一ビット", "2元"):
     if word in targets:
       fail(f"check_correction.py が，対象外の「{word}」を候補にしている")
   if ("B1", 1, "PDF", "PDF") in found:
@@ -519,9 +522,11 @@ def checkTexFindings(folder: Path, source: Path) -> None:
   pdf.with_suffix(".tex").write_text(DUMMY_TEX, encoding="utf-8")
   data = runCheck(pdf, folder / "tex.json")
   notes = {item["rule"]: item["comment"] for item in data["findings"] if item["source"] == "tex"}
-  for rule in ("D2", "D3", "D4", "D5", "D7", "D8", "D11"):
+  for rule in ("D2", "D3", "D4", "D5", "D7", "D8", "D11", "D15"):
     if rule not in notes:
       fail(f"TeX の検査が {rule} を見つけていない")
+  if "（2か所）" not in notes.get("D15", ""):
+    fail("TeX の検査が，単位の前の空白を正しく数えていない（変数の W や V は数えない）")
   if "（2か所）" not in notes.get("D2", "") or "4行目 図\\ref{ ×2" not in notes.get("D2", ""):
     fail("TeX の検査の数が違う（同じ行の2か所を数え，コメント，マクロの定義，正しい書き方は数えない）")
   if "（1か所）" not in notes.get("D3", ""):
