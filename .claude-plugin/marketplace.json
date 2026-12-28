@@ -7,13 +7,13 @@
   },
   "metadata": {
     "description": "輪講・課題資料のPDFを添削するClaude Code用スキル",
-    "version": "1.0.0"
+    "version": "1.1.0"
   },
   "plugins": [
     {
       "name": "rinkou-correction",
       "source": "./",
-      "version": "1.0.0",
+      "version": "1.1.0",
       "description": "輪講の発表資料や課題のPDFを添削し，ハイライト・取り消し線・付箋を書き込んだPDFを作る．TeX があれば書き方も調べる．",
       "author": {
         "name": "HR0101"

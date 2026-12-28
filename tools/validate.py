@@ -339,14 +339,56 @@ DUMMY_PAGES = (
     fullLine("最初の再生と，次の再生と，最後の再生を比べる"),
     fullLine("確率密度関数の pdf を示している．PDF は大文字で書く"),
     fullLine("誤りを発生させる要因は3個ある．帯域幅（bandwidth）を広げる"),
+    fullLine("C = AB と書く積と，次のページに続く多入力多出力（MIMO: Multiple-Input"),
   ),
   (
+    fullLine("Multiple-Output）を使う"),
     fullLine("符号間干渉（ISI: Intersymbol Interference）を扱う．符号間干渉は"),
     fullLine("信号対雑音比（signal-to-noise ratio; SNR）で決まる、値は大きい。"),
     fullLine("もう一度，符号間干渉（ISI: Intersymbol Interference）と書く"),
     fullLine("ビット誤り率は低い．ビット誤り確率は高い．避けられない値である"),
     fullLine("結果を次に示す")[:-1] + "図",
     fullLine("2.3 に示す．式(??)も参照する"),
+    "",
+    fullLine("差動位相偏移変調（DPSK: Differential Phase Shift Keying）と，"),
+    fullLine("位相偏移変調（PSK: Phase Shift Keying）を比べる．"),
+    fullLine("差動位相偏移変調の誤りに注意されたい．"),
+    fullLine("不均一な間隔と均一な間隔では，誤差が2倍になり，3段目で「急変」する"),
+    fullLine("値はL 個あり，電圧は5 V で，付録A とI 成分とA/D 変換を使う"),
+    fullLine("図2.5の横軸は時間を表し，2進化符号と平均二乗誤差を使う")[:-10] + "とする．",
+  ),
+  (
+    fullLine("三つの処理――標本化と量子化と符号化――は，値が増えることがわかる"),
+    fullLine("関係を示しており，定義は後で述べており，係数の積で表せる"),
+    fullLine("第1の値は次式で表す．第2章では，“強調” と “A Dummy Book Title” を見る"),
+    fullLine("値は最大値の4分の1で，2値の符号の3行目にあり，バンドパス信号と呼ぶ"),
+    fullLine("検出器の出力は平均零の雑音を含む．誤り検出器と全零の語も使う"),
+    fullLine("図の要素（Input: 入力，Output: 出力）を，次の式を用いて"),
+    "",
+    "y = ax + b",
+    "",
+    "と表し，次の式も使う．",
+    "",
+    "z = ay + c",
+    "",
+    "および",
+    "",
+    "w = az + d",
+    "",
+    "ここで，定数は正とする．結果は次の値",
+    "となる場合がある．",
+  ),
+)
+
+# キャプションがあると「図がない課題」の検査が働かないので，別のPDFにする
+CAPTION_PAGES = (
+  (
+    fullLine("本文の一行目"), fullLine("本文の二行目"), fullLine("本文の三行目"),
+    fullLine("図2.5の横軸は時間を表し，縦軸は値を表す")[:-3] + "とする．",
+    "",
+    "　　　　　　図2.4 架空の波形．",
+    "",
+    "　　　　　　図2.6 (a) 架空の入力．(b) 架空の出力",
   ),
 )
 
@@ -362,6 +404,8 @@ DUMMY_TEX = r"""\documentclass{jsarticle}
 \begin{quote}
 \textbf{周期}．説明の文．
 \end{quote}
+\caption{架空の波形．}
+\caption{架空の入力．架空の出力}
 \end{document}
 """
 
@@ -373,10 +417,10 @@ def runScript(script: Path, *args: object, flags: tuple[str, ...] = ("-I",)) -> 
   )
 
 
-def writeDummyPdf(path: Path, fitz, rotation: int = 0) -> None:
+def writeDummyPdf(path: Path, fitz, rotation: int = 0, pages: tuple = DUMMY_PAGES) -> None:
   """架空の文だけのPDFを作る．"""
   document = fitz.open()
-  for lines in DUMMY_PAGES:
+  for lines in pages:
     page = document.new_page()
     for number, line in enumerate(lines):
       if line:
@@ -401,11 +445,18 @@ def checkDetection(data: dict) -> None:
   expected = {
     ("A1", 1, "定義される", "定義する"), ("A2", 1, "示している", "示す"), ("A3", 1, "発生させる", "発生する"),
     ("A5", 1, "持つ", "もつ"), ("A5", 1, "時", "とき"), ("B1", 1, "チャネル", "通信路"), ("B1", 1, "再生", "復元"),
-    ("B1", 1, "pdf", "PDF"), ("B4", 1, "3個", "三つ"), ("C1", 1, "LPF", ""), ("C4", 1, "（bandwidth）", ""),
+    ("B1", 1, "pdf", "PDF"), ("B4", 1, "3個", "三個"), ("C1", 1, "LPF", ""), ("C4", 1, "（bandwidth）", ""),
     ("F10", 1, "図示", ""), ("C2", 2, "符号間干渉", "ISI"), ("C5", 2, "符号間干渉（ISI: Intersymbol Interference）", "ISI"),
     ("C3", 2, "信号対雑音比（signal-to-noise ratio; SNR）", "信号対雑音比（SNR: Signal-to-Noise Ratio）"),
     ("D1", 2, "、", "，"), ("D1", 2, "。", "．"), ("D2", 2, "図2.3", ""), ("D9", 2, "式(??)", ""),
-    ("A1", 2, "避けられない", ""),
+    ("A1", 2, "避けられない", ""), ("A7", 2, "注意されたい", "注意する"), ("C2", 2, "差動位相偏移変調", "DPSK"),
+    ("B1", 2, "不均一", "非一様"), ("B1", 2, "均一", "一様"), ("B4", 2, "2倍", "二倍"), ("B4", 2, "3段目", "三段目"),
+    ("D10", 2, "「急変」", ""), ("E9", 2, "L", ""),
+    ("A2", 3, "示しており", "示し"), ("A2", 3, "述べており", "述べ"), ("A4", 3, "表せる", "表す"),
+    ("B4", 3, "第1", "第一"), ("B4", 3, "4分の1", "四分の一"), ("B4", 3, "2値", "二値"), ("B4", 3, "3行目", "三行目"),
+    ("D13", 3, "次式", ""), ("D6", 3, "“強調”", ""), ("B1", 3, "バンドパス", "帯域通過"), ("A10", 3, "ことがわかる", ""), ("D14", 3, "――", ""),
+    ("B1", 3, "検出器", "検波器"), ("B1", 3, "零", "ゼロ"), ("F15", 3, "（Input: 入力，Output: 出力）", ""),
+    ("E10", 3, "と表", ""), ("E10", 3, "および", ""),
   }
   for item in sorted(expected - found, key=str):
     fail(f"check_correction.py が候補を見つけていない: {item}")
@@ -414,7 +465,15 @@ def checkDetection(data: dict) -> None:
     if item not in rules:
       fail(f"check_correction.py が候補を見つけていない: {item}")
   targets = [item["target"] for item in data["findings"]]
-  for word in ("現れる", "維持", "同時", "サンプリング", "，", "．"):
+  for rule, target in (("E9", "L"), ("B1", "均一"), ("B1", "検出器"), ("B1", "零")):
+    if [item["target"] for item in data["findings"] if item["rule"] == rule].count(target) != 1:
+      fail(f"check_correction.py の {rule}「{target}」が1件になっていない（対象外の箇所まで候補にしている）")
+  counts = {rule: sum(item["rule"] == rule for item in data["findings"]) for rule in ("E10", "D14", "F15", "D6", "D13")}
+  if counts != {"E10": 2, "D14": 2, "F15": 1, "D6": 1, "D13": 1}:
+    fail(f"check_correction.py の候補の数が違う: {counts}")
+  if any(item["rule"] == "E9" and item["target"] != "L" for item in data["findings"]):
+    fail("check_correction.py が，単位，付録の記号，成分の名前を立体の変数とみなしている")
+  for word in ("現れる", "維持", "同時", "サンプリング", "，", "．", "位相偏移変調", "2進", "第2"):
     if word in targets:
       fail(f"check_correction.py が，対象外の「{word}」を候補にしている")
   if ("B1", 1, "PDF", "PDF") in found:
@@ -425,8 +484,17 @@ def checkDetection(data: dict) -> None:
     fail("check_correction.py の occurrence が，ページ内の順番になっていない")
 
 
+def checkCaptionPeriod(folder: Path, fitz) -> None:
+  """終わりに句点のあるキャプションだけを候補にすることを確認する．"""
+  pdf = folder / "2.4-2.6_caption.pdf"
+  writeDummyPdf(pdf, fitz, pages=CAPTION_PAGES)
+  captions = [item for item in runCheck(pdf, folder / "caption.json")["findings"] if item["rule"] == "D11"]
+  if [item["context_before"][-5:] for item in captions] != ["架空の波形"]:
+    fail("キャプションの句点の検査が，句点のあるキャプション1件だけを見つけていない")
+
+
 def checkModes(folder: Path, kadai: dict, source: Path) -> None:
-  """モードの自動判定と手動の指定，モードによる略語の扱いの違いを確認する．"""
+  """モードの自動判定と手動の指定を確かめ，どちらのモードでも略語のスペルアウトを求めることを確認する．"""
   if kadai["mode"] != "kadai":
     fail("check_correction.py が，Kadai で始まるファイルを課題と判定していない")
   rinkouPdf = folder / "rinkou" / "2.1-2.3_dummy.pdf"
@@ -435,12 +503,10 @@ def checkModes(folder: Path, kadai: dict, source: Path) -> None:
   rinkou = runCheck(rinkouPdf, folder / "rinkou.json")
   if rinkou["mode"] != "rinkou":
     fail("check_correction.py が，節番号の範囲で始まるファイルを輪講本編と判定していない")
-  abbreviations = [item for item in rinkou["findings"] if item["rule"] == "C1"]
-  if len(abbreviations) != 1 or abbreviations[0]["type"] != "note" or "LPF" not in abbreviations[0]["comment"]:
-    fail("輪講本編で，スペルアウトのない略語が，確認の付箋1件にまとまっていない")
-  defined = runCheck(rinkouPdf, folder / "defined.json", "--defined", "LPF,PDF")
-  if any(item["rule"] == "C1" for item in defined["findings"]):
-    fail("--defined で渡した略語が，まだ候補に出ている")
+  for data in (kadai, rinkou):
+    targets = [(item["target"], item["severity"]) for item in data["findings"] if item["rule"] == "C1"]
+    if targets != [("LPF", "high"), ("PDF", "high")]:
+      fail(f"{data['mode']} で，スペルアウトのない略語の指摘が，初出の1件ずつになっていない: {targets}")
   if runCheck(rinkouPdf, folder / "manual.json", "--mode", "kadai")["mode"] != "kadai":
     fail("--mode kadai の指定が効いていない")
 
@@ -453,13 +519,15 @@ def checkTexFindings(folder: Path, source: Path) -> None:
   pdf.with_suffix(".tex").write_text(DUMMY_TEX, encoding="utf-8")
   data = runCheck(pdf, folder / "tex.json")
   notes = {item["rule"]: item["comment"] for item in data["findings"] if item["source"] == "tex"}
-  for rule in ("D2", "D3", "D4", "D5", "D7", "D8"):
+  for rule in ("D2", "D3", "D4", "D5", "D7", "D8", "D11"):
     if rule not in notes:
       fail(f"TeX の検査が {rule} を見つけていない")
   if "（2か所）" not in notes.get("D2", "") or "4行目 図\\ref{ ×2" not in notes.get("D2", ""):
     fail("TeX の検査の数が違う（同じ行の2か所を数え，コメント，マクロの定義，正しい書き方は数えない）")
   if "（1か所）" not in notes.get("D3", ""):
     fail("TeX の検査が，\\eqref の参照まで手打ちの式番号に数えている")
+  if "（1か所）" not in notes.get("D11", ""):
+    fail("TeX の検査が，終わりに句点のないキャプションまで数えている")
   if any(item["source"] == "tex" for item in runCheck(pdf, folder / "notex.json", "--no-tex")["findings"]):
     fail("--no-tex を付けても .tex を検査している")
 
@@ -591,6 +659,7 @@ def checkEndToEnd() -> None:
     if len((folder / "list.txt").read_text(encoding="utf-8").splitlines()) != len(data["findings"]):
       fail("--list が，候補を1行ずつ書き出していない")
     checkDetection(data)
+    checkCaptionPeriod(folder, fitz)
     checkModes(folder, data, pdf)
     checkTexFindings(folder, pdf)
 

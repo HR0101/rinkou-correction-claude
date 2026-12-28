@@ -7,7 +7,7 @@ PDF（と，あれば .tex）を読み，指摘の候補を共通のJSON形式�
 使い方:
     python3 check_correction.py 資料.pdf --output auto.json
     python3 check_correction.py 資料.pdf --mode kadai --render pages --text text.txt --list list.txt --output auto.json
-    python3 check_correction.py 資料.pdf --tex 資料.tex --defined ISI,SNR --output auto.json
+    python3 check_correction.py 資料.pdf --tex 資料.tex --output auto.json
 
 終了コード: 0=抽出できた（指摘の有無によらない），2=入力の誤り，3=PyMuPDF がない
 """
@@ -198,10 +198,10 @@ SA_GODAN = "示表写移残施隠消流戻通返崩促費渡壊起押外離記�
 ICHIDAN_KANJI = "得見着経寝似煮用"
 # 語尾 → 活用形
 VERB_TAILS = (
-  ("てい(?:る|ます)", "dict"), ("ていた", "past"), ("ていない", "neg"), ("てい", "renyo"),
+  ("たい", "dict"), ("てい(?:る|ます)", "dict"), ("ていた", "past"), ("ていない", "neg"), ("てい", "renyo"),
   ("る", "dict"), ("た", "past"), ("て", "te"), ("ない", "neg"), ("ず", "zu"), ("れば", "ba"), ("", "renyo"),
 )
-TAIL_PATTERN = r"(?P<tail>てい(?:る|ます|た|ない)|てい(?![くきけこ])|る|た|て|ない|ず|れば|)"
+TAIL_PATTERN = r"(?P<tail>たい(?![てたるま])|てい(?:る|ます|た|ない)|てい(?![くきけこ])|る|た|て|ない|ず|れば|)"
 CONJUGATIONS = {
   "sahen": dict(dict="する", past="した", te="して", neg="しない", zu="せず", ba="すれば", renyo="し"),
   "ichidan": dict(dict="る", past="た", te="て", neg="ない", zu="ず", ba="れば", renyo=""),
@@ -230,6 +230,8 @@ PROGRESSIVE_SHI = re.compile(rf"{STEM}してい(?P<tail>る|た|ない|ます|�
 PROGRESSIVE = re.compile(
   r"(?:[一-龥々]{1,2}(?:(?![をにはがとのもへ])[ぁ-ん][ぁ-ん]?)?|(?![をにではがとのへ])[ぁ-ん]{2,3}?)[てで]い(?:る|た|ない|ます)"
 )
+CONTINUOUS_ORI = re.compile(r"(?P<stem>[一-龥々]{1,3}[ぁ-ん]?|[一-龥々]{0,3})(?P<verb>し|[べげえけせれねめ])ており(?=[，、,])")
+EXPRESSIBLE = re.compile(r"表せる(?!か)")
 ABLE_PHRASE = re.compile(rf"{KANA_KANJI}{{1,3}}ことができ(?:る|た|ない|ます|，)")
 
 # 受動でも使役でもない語（自動詞など）
@@ -242,8 +244,11 @@ STYLE_COMMENTS = {
   "A1": "受動態を避けて能動態にする．助詞も合わせて直す．",
   "A2": "進行形を避けて現在形にする．",
   "A3": "使役を避ける．助詞も合わせて直す．",
-  "A4": "「〜ことができる」を短い可能表現にする．",
+  "A4": "可能の言い方を短くする．できることを強調しないなら，「〜する」と言い切る．",
+  "A7": "読み手への呼びかけを避けて言い切る．",
+  "A10": "意味を足さない文末を削り，言い切る．",
 }
+UNDERSTOOD_PHRASE = re.compile(r"ことが(?:わか|分か)る")
 
 
 def tailForm(tail: str) -> str:
@@ -279,30 +284,39 @@ def checkStyle(page: PageText) -> list[dict]:
   findings: list[dict] = []
   used: list[tuple[int, int]] = []
 
-  def add(match: re.Match, rule: str, category: str, suggestion: str) -> None:
+  def add(match: re.Match, rule: str, category: str, suggestion: str, **fields) -> None:
     span = match.span()
     if any(span[0] < end and start < span[1] for start, end in used):
       return
     used.append(span)
     appendFinding(findings, findingAt(
-      page, *span, category, rule, STYLE_COMMENTS[rule], suggestion=suggestion,
+      page, *span, category, rule, STYLE_COMMENTS[rule], suggestion=suggestion, **fields,
     ))
 
   def suggest(match: re.Match, kind: str) -> str:
     return activeSuggestion(match.group("stem"), kind, tailForm(match.group("tail")))
 
+  for match in UNDERSTOOD_PHRASE.finditer(page.flow):
+    add(match, "A10", "冗長な文末", "", type="strikeout")
+  for match in EXPRESSIBLE.finditer(page.flow):
+    add(match, "A4", "可能の「表せる」", "表す", severity="low")
   for match in ABLE_PHRASE.finditer(page.flow):
     add(match, "A4", "冗長な可能表現", "")
   for match in CAUSATIVE.finditer(page.flow):
-    add(match, "A3", "使役", suggest(match, "causative"))
+    # 「〜させたい」という願望は，言い切りに直すと意味が変わるので，修正案を出さない
+    isWish = match.group("tail") == "たい"
+    add(match, "A3", "使役", "" if isWish else suggest(match, "causative"))
   for match in PASSIVE_SA.finditer(page.flow):
-    add(match, "A1", "受動態", suggest(match, "sa"))
+    isAppeal = match.group("tail") == "たい"
+    add(match, *(("A7", "呼びかけ") if isAppeal else ("A1", "受動態")), suggest(match, "sa"))
   for match in PASSIVE_GODAN.finditer(page.flow):
     if not NOT_PASSIVE.search(match.group()):
       add(match, "A1", "受動態", suggest(match, match.group("row")))
   for match in PASSIVE_RA.finditer(page.flow):
     if not FIXED_PASSIVE.search(match.group()):
       add(match, "A1", "受動態", suggest(match, "ra"))
+  for match in CONTINUOUS_ORI.finditer(page.flow):
+    add(match, "A2", "進行形", match.group("stem") + match.group("verb"))
   for match in PROGRESSIVE_SHI.finditer(page.flow):
     add(match, "A2", "進行形", suggest(match, "sa"))
   for match in PROGRESSIVE.finditer(page.flow):
@@ -367,16 +381,159 @@ def checkCounters(page: PageText, terminology: dict) -> list[dict]:
   findings: list[dict] = []
   counters = terminology["counters"]
   names = "|".join(sorted(counters, key=len, reverse=True))
-  # 直前が数字，英字，演算子なら，数式の一部とみなす
-  pattern = re.compile(rf"(?<![0-9A-Za-z.,/=+×−\-^)])(?P<number>10|[1-9]) ?(?P<counter>{names})")
+  # 直前が数字，英字，演算子なら，数式の一部とみなす．「第2回」は checkOrdinals が扱う
+  pattern = re.compile(rf"(?<!第)(?<!第 )(?<![0-9A-Za-z.,/=+×−\-^)])(?P<number>10|[1-9]) ?(?P<counter>{names})")
   for match in pattern.finditer(page.flow):
-    if re.search(r"[A-Za-z0-9=+×−\-<>≤≥] $", page.flow[:match.start()]):
+    before = page.flow[:match.start()]
+    if re.search(r"[A-Za-z0-9=+×−\-<>≤≥] $", before):
       continue
     number, counter = match.group("number"), match.group("counter")
+    # 縦に組んだ分数や根号の下の「2 倍」は，数式の一部とみなす
+    if counter == "倍" and re.search(r"[0-9√/]\s*$", before):
+      continue
     isTen = number == "10"
     suggestion = KANJI_NUMBERS[number] + (counter if isTen and counter != "つ" else "" if isTen else counters[counter])
     appendFinding(findings, findingAt(
       page, *match.span(), "個数の表記", "B4", "個数や本数は漢数字で書く．", suggestion=suggestion,
+    ))
+  return findings
+
+
+# 章，節，図表などの番号は，参照先と同じ算用数字のままにする
+ORDINAL = re.compile(r"第 ?(?P<number>10|[1-9])(?![0-9.]| ?[章節版部巻図表式])")
+FRACTION = re.compile(r"(?<![0-9.])(?P<lower>10|[1-9]) ?分の ?(?P<upper>10|[1-9])(?![0-9.])")
+BINARY = re.compile(r"(?<![0-9A-Za-z.,/=+×−\-^)])2 ?値")
+
+
+def checkOrdinals(page: PageText) -> list[dict]:
+  """順序，分数，「2値」に使っている算用数字を探す．"""
+  suggestions = (
+    (ORDINAL, lambda match: "第" + KANJI_NUMBERS[match["number"]]),
+    (FRACTION, lambda match: f"{KANJI_NUMBERS[match['lower']]}分の{KANJI_NUMBERS[match['upper']]}"),
+    (BINARY, lambda match: "二値"),
+  )
+  findings: list[dict] = []
+  for pattern, suggest in suggestions:
+    for match in pattern.finditer(page.flow):
+      appendFinding(findings, findingAt(
+        page, *match.span(), "個数の表記", "B4", "言葉として使う数は漢数字で書く．", suggestion=suggest(match),
+      ))
+  return findings
+
+
+# 欧文の範囲や複合語に使う短いダッシュ（–）は対象にしない
+DASH = re.compile(r"[―—─\u0336]+")
+# キャプションに並べた訳語「（Input: 入力，Output: 出力）」．略語のスペルアウトは右側が英語なので当たらない
+TRANSLATION_LIST = re.compile(r"[（(][A-Z][A-Za-z \-]{3,}[:：] ?[ぁ-んァ-ヶ一-龥][^（）()]*[）)]|図中の英[文語]の訳")
+EQUATION_REST = re.compile(
+  r"^(?:となる|になる|であ[るり]|でなければ|と[表書]|で[表与]|と定義|を[得用]|が[得使成]|[とに]等し|は[，、]|および|または)"
+)
+
+
+def checkDashes(page: PageText) -> list[dict]:
+  """挿入句に使っているダッシュを探す．"""
+  findings: list[dict] = []
+  for match in DASH.finditer(page.flow):
+    if not isMathRange(page, *match.span()):
+      appendFinding(findings, findingAt(
+        page, *match.span(), "ダッシュ", "D14", "ダッシュで語句を挟まない．括弧に入れるか，文を分ける．",
+      ))
+  return findings
+
+
+def checkTranslationLists(page: PageText) -> list[dict]:
+  """図の訳語を，図の外に並べている箇所を探す．"""
+  findings: list[dict] = []
+  for match in TRANSLATION_LIST.finditer(page.flow):
+    appendFinding(findings, findingAt(
+      page, *match.span(), "図の訳語", "F15", "図の訳語は図の中に書き込み，キャプションや本文には並べない．", type="strikeout",
+    ))
+  return findings
+
+
+def checkSplitSentences(page: PageText) -> list[dict]:
+  """別行の式を挟んで，1つの文が前後に分かれている箇所を探す．"""
+  findings: list[dict] = []
+  rows = pdf_text.visualLines(page)
+  for previous, row in zip(rows, rows[1:]):
+    mathCount = sum(page.chars[index].isMath for index in previous.indexes)
+    isEquation = not CJK_CHAR.search(previous.text) and (mathCount >= 2 or "=" in previous.text)
+    match = EQUATION_REST.match(row.text)
+    if not isEquation or not match:
+      continue
+    indexes = sorted(row.indexes[:match.end()])
+    finding = makeFinding(
+      "式を挟む文", "E10",
+      "式を文の途中に挟まない．式の前で文を切り，式の後は新しい文で始める．式と式をつなぐ「および」などは書かない．",
+      page=page.number, **pdf_text.describeChars(page, indexes),
+    )
+    finding["_order"] = indexes[0]
+    findings.append(finding)
+  return findings
+
+
+QUOTED = re.compile(r"「[^「」\n]{1,20}」")
+DOUBLE_QUOTED = re.compile(r"“(?P<inner>[^“”\n]{1,80})”")
+# 英語の3語以上は，文献の題名とみなす
+TITLE_WORDS = 3
+# 直後の式を番号で指していない書き方
+UNNUMBERED_REFERENCE = re.compile(r"次式|次のように(?=表|書[きくけ]|定義)|次で(?=与|表)")
+# 本文の立体の英字1字．「付録A」「5 V」「A/D」「NRZ-L」のような記号や単位は除く
+UPRIGHT_VARIABLE = re.compile(
+  r"(?<![A-Za-z0-9\-])(?<![0-9] )(?<![録種型級表図章節][ ])(?<![録種型級表図章節/])(?P<name>[A-Za-z])"
+  r"(?= ?[ぁ-んァ-ヶ一-龥]|/[0-9])"
+)
+# 本文で変数でなく名前として使う文字（I 成分，Q 成分など）
+CHANNEL_NAMES = {"I", "Q"}
+# 「T s」のように，変数の後ろに置く単位
+UNIT_NAMES = set("sVWJKmA")
+SLANTED_FONT = re.compile(r"Ital|Obli|Slant|CMTI|SFTI|TI[0-9]", re.I)
+BOLD_FONT = re.compile(r"Bold|-Bo|CMBX|SFBX|BX[0-9]", re.I)
+FIGURE_FONT = re.compile(r"Hira|Helvetica|Arial", re.I)
+
+
+def checkQuotes(page: PageText) -> list[dict]:
+  """強調に使っている引用符とかぎ括弧を探す．"""
+  findings: list[dict] = []
+  for match in DOUBLE_QUOTED.finditer(page.flow):
+    inner = match["inner"]
+    if inner.isascii() and len(inner.split()) >= TITLE_WORDS:
+      continue
+    appendFinding(findings, findingAt(page, *match.span(), "引用符", "D6", "“ ” を外す．"))
+  for match in QUOTED.finditer(page.flow):
+    appendFinding(findings, findingAt(
+      page, *match.span(), "引用符", "D10",
+      "強調のかぎ括弧を外す．“ ” にも置き換えない．", severity="low",
+    ))
+  return findings
+
+
+def checkEquationReferences(page: PageText) -> list[dict]:
+  """式を番号でなく「次式」などで指している箇所を探す．"""
+  findings: list[dict] = []
+  for match in UNNUMBERED_REFERENCE.finditer(page.flow):
+    appendFinding(findings, findingAt(
+      page, *match.span(), "式の指し方", "D13",
+      f"「{match.group()}」でなく，式番号で示す（例：式(2.3)で表す）．式に番号がなければ付ける．",
+    ))
+  return findings
+
+
+def checkUprightVariables(page: PageText) -> list[dict]:
+  """本文の中で立体になっている1文字の変数を探す．"""
+  findings: list[dict] = []
+  for match in UPRIGHT_VARIABLE.finditer(page.flow):
+    indexes = page.flowRangeToChars(*match.span("name"))
+    if not indexes or match.group("name") in CHANNEL_NAMES:
+      continue
+    char = page.chars[indexes[0]]
+    isUnit = match.group("name") in UNIT_NAMES and indexes[0] > 0 and any(
+      page.chars[index].isMath for index in range(max(0, indexes[0] - 2), indexes[0])
+    )
+    if isUnit or char.isMath or any(kind.search(char.font) for kind in (SLANTED_FONT, BOLD_FONT, FIGURE_FONT)):
+      continue
+    appendFinding(findings, findingAt(
+      page, *match.span("name"), "変数の書体", "E9", "変数なら斜体にする．TeX では $ $ で囲む．",
     ))
   return findings
 
@@ -409,8 +566,8 @@ def describePages(hits: list) -> str:
 # ---------------------------------------------------------------- 略語
 
 
-# 「vol. IT10」のような文献の巻号は略語とみなさない
-ABBREVIATION = re.compile(r"(?<![A-Za-z0-9])(?<!vol\. )[A-Z]{2,}[A-Z0-9]*(?![A-Za-z0-9])")
+# 「vol. IT10」のような文献の巻号と，「C = AB」のような積は略語とみなさない
+ABBREVIATION = re.compile(r"(?<![A-Za-z0-9])(?<!vol\. )(?<!=)(?<!= )[A-Z]{2,}[A-Z0-9]*(?![A-Za-z0-9])")
 ENGLISH = r"[A-Za-z][A-Za-z0-9 \-/,'’&]*[A-Za-z0-9]"
 ENGLISH_NOTE = re.compile(rf"(?<=[ぁ-んァ-ヶー一-龥々]) ?[（(] ?(?P<english>{ENGLISH}) ?[）)]")
 
@@ -456,6 +613,11 @@ def findDefinitions(pages: list[PageText], name: str) -> list[dict]:
   return sorted(definitions, key=lambda item: (item["page"].number, item["span"][0]))
 
 
+def crossesPage(page: PageText, name: str) -> bool:
+  """スペルアウトの括弧が，ページの終わりで閉じずに次のページへ続いているかを返す．"""
+  return re.search(rf"[（(] ?{re.escape(name)} ?[:：] ?[A-Za-z][^（()）]*$", page.flow) is not None
+
+
 def titleCase(english: str) -> str:
   """英語の正式名称の各語を大文字で始める．"""
   small = {"of", "and", "the", "to", "for", "in", "on", "per", "by"}
@@ -463,32 +625,27 @@ def titleCase(english: str) -> str:
   return "".join(word if word in small else word[:1].upper() + word[1:] for word in words)
 
 
-def checkAbbreviations(pages: list[PageText], terminology: dict, mode: str, defined: set[str]) -> list[dict]:
+def checkAbbreviations(pages: list[PageText], terminology: dict) -> list[dict]:
   """略語の初出，書式，2回目以降の表記を調べる．"""
   findings: list[dict] = []
-  undefined: list[str] = []
-  for name, uses in collectAbbreviations(pages, terminology).items():
-    definitions = findDefinitions(pages, name)
+  abbreviations = collectAbbreviations(pages, terminology)
+  allDefinitions = {name: findDefinitions(pages, name) for name in abbreviations}
+  japaneseNames = {items[0]["japanese"] for items in allDefinitions.values() if items}
+  for name, uses in abbreviations.items():
+    definitions = allDefinitions[name]
     if not definitions:
-      if mode == "kadai":
-        page, match = uses[0]
-        appendFinding(findings, findingAt(
-          page, *match.span(), "略語", "C1",
-          f"課題は資料だけで読めるようにするため，初出で「日本語（{name}: 英語の正式名称）」とスペルアウトする．",
-          severity="high",
-        ))
-      elif name not in defined:
-        undefined.append(f"{name}（p.{uses[0][0].number}）")
+      page, match = uses[0]
+      if crossesPage(page, name):
+        continue
+      appendFinding(findings, findingAt(
+        page, *match.span(), "略語", "C1",
+        f"この資料の初出で「日本語（{name}: 英語の正式名称）」とスペルアウトする（前の発表者がスペルアウトしていても必要）．",
+        severity="high",
+      ))
       continue
-    findings += checkDefinitions(name, uses, definitions)
-    findings += checkFullNames(pages, name, definitions[0])
-  if undefined:
-    findings.append(makeFinding(
-      "略語", "C1",
-      f"この資料にスペルアウトのない略語：{'，'.join(undefined)}．"
-      "前の発表者がスペルアウトしていればこのままでよい．していなければ初出でスペルアウトする．",
-      type="note",
-    ))
+    japanese = definitions[0]["japanese"]
+    longerNames = [other for other in japaneseNames if japanese and japanese in other and other != japanese]
+    findings += checkDefinitions(name, uses, definitions) + checkFullNames(pages, name, definitions[0], longerNames)
   return findings
 
 
@@ -515,8 +672,11 @@ def checkDefinitions(name: str, uses: list, definitions: list[dict]) -> list[dic
   return findings
 
 
-def checkFullNames(pages: list[PageText], name: str, first: dict) -> list[dict]:
-  """スペルアウトの後に残っている日本語名と英語名を探す．"""
+def checkFullNames(pages: list[PageText], name: str, first: dict, longerNames: list[str]) -> list[dict]:
+  """スペルアウトの後に残っている日本語名と英語名を探す．
+
+  longerNames は，この日本語名を含む別の略語の日本語名（その一部を別の略語に直さないため）．
+  """
   findings: list[dict] = []
   patterns = []
   if len(first["japanese"]) >= 3:
@@ -529,9 +689,12 @@ def checkFullNames(pages: list[PageText], name: str, first: dict) -> list[dict]:
     if page.number < first["page"].number:
       continue
     offset = first["span"][1] if page.number == first["page"].number else 0
+    protected = [match.span() for longer in longerNames for match in re.finditer(termPattern(longer), page.flow)]
     for pattern in patterns:
       for match in re.compile(pattern).finditer(page.flow, offset):
         if re.search(rf"{re.escape(name)} ?[:：;；] ?$", page.flow[:match.start()]):
+          continue
+        if any(low <= match.start() and match.end() <= high for low, high in protected):
           continue
         appendFinding(findings, findingAt(
           page, *match.span(), "略語", "C2", f"スペルアウトした後は「{name}」に統一する．", suggestion=name,
@@ -561,7 +724,7 @@ def checkReferences(page: PageText) -> list[dict]:
   findings: list[dict] = []
   for match in re.finditer(r"[図表式節章] ?[(（]?\?\?[)）]?", page.flow):
     appendFinding(findings, findingAt(
-      page, *match.span(), "未解決の参照", "D9", "参照先が見つからず「??」になっている．ラベルを確かめる．", severity="high",
+      page, *match.span(), "未解決の参照", "D9", "参照先が見つからず「??」になっている．もう一度コンパイルし，直らなければラベルを確かめる．", severity="high",
     ))
   for match in re.finditer(r"[図表] ?[0-9]+(?:\.[0-9]+)*", page.flow):
     indexes = [index for index in page.flowRangeToChars(*match.span()) if page.chars[index].text.strip()]
@@ -571,6 +734,31 @@ def checkReferences(page: PageText) -> list[dict]:
         page, *match.span(), "参照の改行", "D2",
         f"「{first.text}」と番号の間で改行している．TeX では {first.text}~\\ref{{…}} と書く．",
       ))
+  return findings
+
+
+# 番号の直後が助詞なら，キャプションではなく本文の文
+CAPTION_LINE = re.compile(r"^[図表][0-9]+(?:\.[0-9]+)*[a-z]?(?:[（(][a-z][）)])?[^0-9.にはをのがでともからよへ，．].*[^．]．$")
+
+
+def checkCaptions(page: PageText) -> list[dict]:
+  """図表のキャプションの終わりに付いた句点を探す．"""
+  findings: list[dict] = []
+  rows = pdf_text.visualLines(page)
+  margins = bodyMargins(rows, page.width)
+  for row in rows:
+    if not CAPTION_LINE.match(row.text):
+      continue
+    # 右端まで続く行は，「図2.3上の点は…」のような本文とみなす
+    if margins is not None and row.bbox[0] <= margins[0] + row.size and row.bbox[2] >= margins[1] - row.size * 2:
+      continue
+    index = max(row.indexes, key=lambda item: page.chars[item].bbox[0])
+    finding = makeFinding(
+      "キャプション", "D11", "キャプションの終わりに句点を付けない．", type="strikeout", severity="low",
+      page=page.number, **pdf_text.describeChars(page, [index]),
+    )
+    finding["_order"] = index
+    findings.append(finding)
   return findings
 
 
@@ -725,6 +913,7 @@ TEX_LINE_RULES = (
   ("D7", "図への文字の配置", re.compile(r"\\put\s*\("), "訳語は作図ソフトで図に書き込む"),
   ("D8", "改ページ", re.compile(r"\\(?:newpage|clearpage|pagebreak)\b"), "余白ができるなら外し，図の大きさで調整する"),
   ("D1", "句読点", re.compile(r"[、。]"), "全角の「，」「．」に置き換える"),
+  ("D11", "キャプション", re.compile(r"\\caption(?:\[[^\]]*\])?\{.*[．。]\s*\}(?=\s*(?:$|\\label))"), "キャプションの終わりに句点を付けない"),
 )
 
 
@@ -800,7 +989,7 @@ def detectMode(document: Document) -> tuple[str, str, str]:
 # ---------------------------------------------------------------- 全体の処理
 
 
-def runChecks(document: Document, mode: str, defined: set[str], texPath: Path | None) -> list[dict]:
+def runChecks(document: Document, mode: str, texPath: Path | None) -> list[dict]:
   """すべての検査を行い，ページと位置の順に番号を付けて返す．"""
   terminology = loadTerminology()
   pages = document.pages
@@ -810,8 +999,11 @@ def runChecks(document: Document, mode: str, defined: set[str], texPath: Path | 
   for page in pages:
     findings += checkStyle(page) + checkAuxiliaryKanji(page) + checkCounters(page, terminology)
     findings += checkEnglishNotes(page) + checkReferences(page) + checkShortLines(page)
+    findings += checkQuotes(page) + checkUprightVariables(page) + checkCaptions(page)
+    findings += checkDashes(page) + checkTranslationLists(page) + checkSplitSentences(page)
+    findings += checkOrdinals(page) + checkEquationReferences(page)
   findings += checkVariants(pages, terminology)
-  findings += checkAbbreviations(pages, terminology, mode, defined)
+  findings += checkAbbreviations(pages, terminology)
   if mode == "kadai":
     findings += checkDrawingRequest(document)
   if replaceAll:
@@ -880,7 +1072,6 @@ def parseArguments() -> argparse.Namespace:
   parser.add_argument("--mode", choices=("auto", "rinkou", "kadai"), default="auto", help="既定は auto（自動判定）")
   parser.add_argument("--tex", help="対応する .tex（省略すると同じフォルダから探す）")
   parser.add_argument("--no-tex", action="store_true", help=".tex を使わない")
-  parser.add_argument("--defined", default="", help="前の発表者がスペルアウトした略語（例: ISI,SNR）")
   parser.add_argument("--output", "-o", help="JSONの出力先（省略すると標準出力）")
   parser.add_argument("--list", metavar="FILE", help="候補を1行ずつにした精査用の一覧を書き出すファイル")
   parser.add_argument("--render", metavar="DIR", help="全ページの画像を書き出すフォルダ")
@@ -907,7 +1098,6 @@ def main() -> int:
   if options.mode != "auto":
     mode, confidence, reason = options.mode, "high", "--mode で指定"
   texPath, texReason = chooseTex(document, options.tex, options.no_tex)
-  defined = {name.strip() for name in options.defined.split(",") if name.strip()}
   isScanned = not any(page.compact for page in document.pages)
 
   result = {
@@ -918,7 +1108,7 @@ def main() -> int:
     },
     "mode": mode, "mode_confidence": confidence, "mode_reason": reason,
     "pages": pageSummary(document),
-    "findings": runChecks(document, mode, defined, texPath),
+    "findings": runChecks(document, mode, texPath),
   }
   text = json.dumps(result, ensure_ascii=False, indent=2) + "\n"
   if options.output:
