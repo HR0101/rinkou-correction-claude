@@ -466,7 +466,7 @@ def checkSectionNames(page: PageText) -> list[dict]:
 
 
 # 欧文の範囲や複合語に使う短いダッシュ（–）は対象にしない
-DASH = re.compile(r"[―—─\u0336]+")
+DASH = re.compile(r"[―—─]+")
 # キャプションに並べた訳語「（Input: 入力，Output: 出力）」．略語のスペルアウトは右側が英語なので当たらない
 TRANSLATION_LIST = re.compile(r"[（(][A-Z][A-Za-z \-]{3,}[:：] ?[ぁ-んァ-ヶ一-龥][^（）()]*[）)]|図中の英[文語]の訳")
 EQUATION_REST = re.compile(
@@ -478,8 +478,9 @@ def checkDashes(page: PageText) -> list[dict]:
   """挿入句に使っているダッシュを探す．"""
   findings: list[dict] = []
   for match in DASH.finditer(page.flow):
-    # 表の空欄を表す「—」は，前後に和文が続かない
-    isInSentence = CJK_CHAR.search(page.flow[max(0, match.start() - 1):match.start()] + page.flow[match.end():match.end() + 1])
+    # 表の空欄を表す「—」は，前後に和文が続かない（前の行の句点につながって取り出されることがある）
+    before = page.flow[max(0, match.start() - 1):match.start()].strip("．。")
+    isInSentence = CJK_CHAR.search(before + page.flow[match.end():match.end() + 1])
     if isInSentence and not isMathRange(page, *match.span()):
       appendFinding(findings, findingAt(
         page, *match.span(), "ダッシュ", "D14", "ダッシュで語句を挟まない．括弧に入れるか，文を分ける．",

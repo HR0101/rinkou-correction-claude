@@ -47,6 +47,10 @@ FOLDABLE_RANGES = ((0x2E80, 0x2FDF), (0xF900, 0xFAFF), (0xFB00, 0xFB4F))
 
 DASHES = dict.fromkeys(map(ord, "‐‑‒–—−－"), "-")
 
+# 日本語フォントのダッシュ「—」は，重ね打ち用の横線の文字として取り出されることがある
+OVERLAY_DASH = "\u0336"
+EM_DASH = "—"
+
 CJK_CHAR = re.compile(r"[\u3000-\u30ff\u3400-\u9fff\uff00-\uffef々]")
 
 # 同じ行とみなす縦の重なりの割合
@@ -104,10 +108,23 @@ class PageText:
 
 def foldChar(char: str) -> str:
   """見た目が同じ互換文字だけを通常の文字に直す（句読点の全角・半角は変えない）．"""
+  if char == OVERLAY_DASH:
+    return EM_DASH
   code = ord(char[0]) if char else 0
   if any(low <= code <= high for low, high in FOLDABLE_RANGES):
     return unicodedata.normalize("NFKC", char)
   return char
+
+
+def charBox(char: dict, size: float, previous: CharInfo | None) -> tuple[float, float, float, float]:
+  """文字の矩形を返す．PyMuPDF 2 以降で幅が0になるダッシュは，1文字分の幅に直す．"""
+  left, top, right, bottom = char["bbox"]
+  if char["c"] != OVERLAY_DASH or right > left:
+    return (left, top, right, bottom)
+  # 続けて並ぶダッシュは，どれも最初のダッシュと同じ位置で取り出される
+  if previous is not None and previous.text == EM_DASH and previous.bbox[1] == top:
+    left = max(left, previous.bbox[2])
+  return (left, top, left + size, bottom)
 
 
 def looseText(text: str) -> str:
@@ -150,9 +167,8 @@ def readPage(page) -> PageText:
       for span in line["spans"]:
         font = span["font"].split("+")[-1]
         for char in span["chars"]:
-          result.chars.append(CharInfo(
-            foldChar(char["c"]), tuple(char["bbox"]), font, span["size"], blockNumber, lineNumber,
-          ))
+          box = charBox(char, span["size"], result.chars[-1] if result.chars else None)
+          result.chars.append(CharInfo(foldChar(char["c"]), box, font, span["size"], blockNumber, lineNumber))
       lineNumber += 1
   buildFlow(result)
   buildCompact(result)
