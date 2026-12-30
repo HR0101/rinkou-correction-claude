@@ -392,6 +392,27 @@ CAPTION_PAGES = (
   ),
 )
 
+# 略語，変数の値，見出し，表の空欄を調べるための架空の文
+NOTATION_PAGES = (
+  (
+    fullLine("位相偏移変調（PSK: Phase Shift Keying）を使う"),
+    "2.1.1 位相偏移変調の例",
+    fullLine("差動位相偏移変調（DPSK: Differential Phase Shift Keying）を使う"),
+    fullLine("差動位相偏移変調（DPSK）の例と並べる"),
+    fullLine("K を 5 に選んでおり，J は 3 である．二進数字も符号器に入れる"),
+    fullLine("時分割（TDM/TDMA）では，たたみ込みと標本化速度を使う"),
+    "",
+    "2.1.2 時分割",
+    fullLine("位相偏移変調（PSK: Phase Shift Keying）をもう一度使う"),
+    "",
+    "　　　　図2.4(c)の架空の例を，式に示す．",
+    "",
+    "— 0 1 —",
+  ),
+)
+# 図の中の文字に使う書体（Helvetica）で書く略語
+FIGURE_LABEL = "BPF"
+
 DUMMY_TEX = r"""\documentclass{jsarticle}
 \newcommand{\hoge}{図\ref{fig:macro}}
 \begin{document}
@@ -401,6 +422,7 @@ DUMMY_TEX = r"""\documentclass{jsarticle}
 \newpage
 \textbf{帯域}：説明の文．
 \textbf{電力}：説明の文．
+\textbf{架空の題}
 \begin{quote}
 \textbf{周期}．説明の文．
 \end{quote}
@@ -496,6 +518,33 @@ def checkCaptionPeriod(folder: Path, fitz) -> None:
     fail("キャプションの句点の検査が，句点のあるキャプション1件だけを見つけていない")
 
 
+def checkNotation(folder: Path, fitz) -> None:
+  """略語と変数の値の検査が，見出し，図の中の文字，表の空欄を候補にしないことを確認する．"""
+  plain, pdf = folder / "plain.pdf", folder / "2.1-2.4_notation.pdf"
+  writeDummyPdf(plain, fitz, pages=NOTATION_PAGES)
+  document = fitz.open(str(plain))
+  document[0].insert_text((LEFT, TOP + 20 * LEADING), FIGURE_LABEL, fontname="helv", fontsize=FONT_SIZE)
+  document.save(str(pdf))
+  document.close()
+  found: dict[str, list] = {}
+  for item in runCheck(pdf, folder / "notation.json")["findings"]:
+    found.setdefault(item["rule"], []).append((item["target"], item["suggestion"]))
+  expected = {
+    # 見出しの「位相偏移変調」は候補にせず，別の略語のスペルアウトの中では PSK にする
+    "C2": [("位相偏移変調", "PSK"), ("Phase Shift Keying", "PSK")],
+    "C1": [("TDM", ""), ("TDMA", "")],
+    "C5": [("位相偏移変調（PSK: Phase Shift Keying）", "PSK")],
+    "E12": [("K を 5 に選んでおり", "K=5とし"), ("J は 3 である", "J=3である")],
+    "B1": [("符号器", "符号化器"), ("たたみ込み", "畳み込み"), ("標本化速度", "標本化周波数")],
+  }
+  for rule, items in expected.items():
+    if found.get(rule) != items:
+      fail(f"check_correction.py の {rule} の候補が違う: {found.get(rule)}")
+  for rule in ("A2", "C3", "D11", "D14"):
+    if rule in found:
+      fail(f"check_correction.py が，対象外の箇所を {rule} の候補にしている: {found[rule]}")
+
+
 def checkModes(folder: Path, kadai: dict, source: Path) -> None:
   """モードの自動判定と手動の指定を確かめ，どちらのモードでも略語のスペルアウトを求めることを確認する．"""
   if kadai["mode"] != "kadai":
@@ -522,9 +571,11 @@ def checkTexFindings(folder: Path, source: Path) -> None:
   pdf.with_suffix(".tex").write_text(DUMMY_TEX, encoding="utf-8")
   data = runCheck(pdf, folder / "tex.json")
   notes = {item["rule"]: item["comment"] for item in data["findings"] if item["source"] == "tex"}
-  for rule in ("D2", "D3", "D4", "D5", "D7", "D8", "D11", "D15"):
+  for rule in ("D2", "D3", "D4", "D5", "D7", "D8", "D11", "D15", "H6"):
     if rule not in notes:
       fail(f"TeX の検査が {rule} を見つけていない")
+  if "（1か所）" not in notes.get("H6", ""):
+    fail("TeX の検査が，太字だけで書いた題を1か所と数えていない")
   if "（2か所）" not in notes.get("D15", ""):
     fail("TeX の検査が，単位の前の空白を正しく数えていない（変数の W や V は数えない）")
   if "（2か所）" not in notes.get("D2", "") or "4行目 図\\ref{ ×2" not in notes.get("D2", ""):
@@ -533,6 +584,10 @@ def checkTexFindings(folder: Path, source: Path) -> None:
     fail("TeX の検査が，\\eqref の参照まで手打ちの式番号に数えている")
   if "（1か所）" not in notes.get("D11", ""):
     fail("TeX の検査が，終わりに句点のないキャプションまで数えている")
+  rinkou = runCheck(pdf, folder / "rinkou_tex.json", "--mode", "rinkou")["findings"]
+  rinkouRules = {item["rule"] for item in rinkou if item["source"] == "tex"}
+  if "H6" in rinkouRules or "D2" not in rinkouRules:
+    fail("TeX の太字の題（H6）の検査が，課題だけで働くようになっていない")
   if any(item["source"] == "tex" for item in runCheck(pdf, folder / "notex.json", "--no-tex")["findings"]):
     fail("--no-tex を付けても .tex を検査している")
 
@@ -665,6 +720,7 @@ def checkEndToEnd() -> None:
       fail("--list が，候補を1行ずつ書き出していない")
     checkDetection(data)
     checkCaptionPeriod(folder, fitz)
+    checkNotation(folder, fitz)
     checkModes(folder, data, pdf)
     checkTexFindings(folder, pdf)
 

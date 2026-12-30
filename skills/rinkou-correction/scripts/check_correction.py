@@ -233,6 +233,12 @@ PROGRESSIVE = re.compile(
 CONTINUOUS_ORI = re.compile(r"(?P<stem>[一-龥々]{1,3}[ぁ-ん]?|[一-龥々]{0,3})(?P<verb>し|[べげえけせれねめ])ており(?=[，、,])")
 MUST = re.compile(r"(?P<head>[でし]?)なければならない")
 MUST_SUGGESTIONS = {"で": "である必要がある", "し": "する必要がある"}
+# 「K を 5 に選んでいる」「K は 5 である」のように，変数の値を言葉で述べる書き方
+VALUE_IN_WORDS = re.compile(
+  r"(?<![A-Za-z0-9])(?P<name>[A-Za-z]) ?(?:を ?(?P<chosen>[0-9]+(?:\.[0-9]+)?) ?に(?P<verb>選んでいる|選んでおり|選んだ|選ぶ|選び|する|して|し(?=，))"
+  r"|[はが] ?(?P<stated>[0-9]+(?:\.[0-9]+)?) ?で(?P<copula>ある|あり))"
+)
+VALUE_VERBS = {"選んでいる": "とする", "選んだ": "とした", "選ぶ": "とする", "する": "とする", "して": "として"}
 QUESTION = re.compile(r"の?だろうか")
 EXPRESSIBLE = re.compile(r"表せる(?!か)")
 ABLE_PHRASE = re.compile(rf"{KANA_KANJI}{{1,3}}ことができ(?:る|た|ない|ます|，)")
@@ -251,6 +257,7 @@ STYLE_COMMENTS = {
   "A7": "読み手への呼びかけや問いかけを避けて言い切る．",
   "A10": "意味を足さない文末を削り，言い切る．",
   "A13": "「〜する必要がある」にするか，言い切る．",
+  "E12": "変数の値は，言葉でなく等式で書く．TeX では $ $ の中に「=」まで入れる．",
 }
 UNDERSTOOD_PHRASE = re.compile(r"ことが(?:わか|分か)る")
 
@@ -300,6 +307,11 @@ def checkStyle(page: PageText) -> list[dict]:
   def suggest(match: re.Match, kind: str) -> str:
     return activeSuggestion(match.group("stem"), kind, tailForm(match.group("tail")))
 
+  for match in VALUE_IN_WORDS.finditer(page.flow):
+    value, ending = match["chosen"], VALUE_VERBS.get(match["verb"], "とし")
+    if value is None:
+      value, ending = match["stated"], "で" + match["copula"]
+    add(match, "E12", "変数の値", f"{match['name']}={value}{ending}")
   for match in MUST.finditer(page.flow):
     add(match, "A13", "強い義務の言い方", MUST_SUGGESTIONS.get(match["head"], ""), severity="low")
   for match in QUESTION.finditer(page.flow):
@@ -466,7 +478,9 @@ def checkDashes(page: PageText) -> list[dict]:
   """挿入句に使っているダッシュを探す．"""
   findings: list[dict] = []
   for match in DASH.finditer(page.flow):
-    if not isMathRange(page, *match.span()):
+    # 表の空欄を表す「—」は，前後に和文が続かない
+    isInSentence = CJK_CHAR.search(page.flow[max(0, match.start() - 1):match.start()] + page.flow[match.end():match.end() + 1])
+    if isInSentence and not isMathRange(page, *match.span()):
       appendFinding(findings, findingAt(
         page, *match.span(), "ダッシュ", "D14", "ダッシュで語句を挟まない．括弧に入れるか，文を分ける．",
       ))
@@ -656,14 +670,27 @@ def isPlainWord(page: PageText, start: int, end: int) -> bool:
 
 
 def collectAbbreviations(pages: list[PageText], terminology: dict) -> dict[str, list[tuple[PageText, re.Match]]]:
-  """資料に出てくる略語と，その出現箇所を順番に集める．"""
+  """本文に出てくる略語と，その出現箇所を順番に集める．図の中の文字は，スペルアウトが要らないので数えない．"""
   result: dict[str, list] = {}
   for page in pages:
     for match in ABBREVIATION.finditer(page.flow):
       name = match.group()
-      if name not in terminology["notAbbreviations"] and isPlainWord(page, *match.span()):
+      isInFigure = any(FIGURE_FONT.search(page.chars[index].font) for index in page.flowRangeToChars(*match.span()))
+      if name not in terminology["notAbbreviations"] and not isInFigure and isPlainWord(page, *match.span()):
         result.setdefault(name, []).append((page, match))
   return result
+
+
+SECTION_HEADING = re.compile(r"^[0-9]+(?:\.[0-9]+)+\.?[^0-9.].*[^，．]$")
+HEADING_LENGTH_MAX = 30
+
+
+def headingIndexes(page: PageText) -> set[int]:
+  """「2.1.3 …」のような節の見出しにある文字の番号を返す．"""
+  return {
+    index for row in pdf_text.visualLines(page)
+    if len(row.text) <= HEADING_LENGTH_MAX and SECTION_HEADING.match(row.text) for index in row.indexes
+  }
 
 
 def findDefinitions(pages: list[PageText], name: str) -> list[dict]:
@@ -677,13 +704,21 @@ def findDefinitions(pages: list[PageText], name: str) -> list[dict]:
   )
   definitions = []
   for page in pages:
+    headings = headingIndexes(page)
     for pattern, isCorrect in ((correct, True), (broken, False)):
       for match in pattern.finditer(page.flow):
         groups = match.groupdict()
         english = groups.get("english") or groups.get("english2") or groups.get("english3") or ""
+        # 「（TDM/TDMA）」のように略語だけを並べた括弧は，スペルアウトではない
+        if not isCorrect and not re.search(r"[a-z]{2,}", english):
+          continue
+        start, japaneseName = match.start(), groups.get("japanese") or ""
+        # 本文の直前にある見出しの語が，日本語名の頭につながって読まれることがあるので外す
+        while japaneseName and headings.intersection(page.flowRangeToChars(start, start + 1)):
+          start, japaneseName = start + 1, japaneseName[1:]
         definitions.append({
-          "page": page, "span": match.span(), "correct": isCorrect,
-          "japanese": groups.get("japanese") or "", "english": english,
+          "page": page, "span": (start, match.end()), "correct": isCorrect,
+          "japanese": japaneseName, "english": english,
         })
   return sorted(definitions, key=lambda item: (item["page"].number, item["span"][0]))
 
@@ -748,28 +783,35 @@ def checkDefinitions(name: str, uses: list, definitions: list[dict]) -> list[dic
 
 
 def checkFullNames(pages: list[PageText], name: str, first: dict, longerNames: list[str]) -> list[dict]:
-  """スペルアウトの後に残っている日本語名と英語名を探す．
+  """スペルアウトの後に残っている日本語名と英語名を探す．節の見出しは，正式名称のままでよい．
 
   longerNames は，この日本語名を含む別の略語の日本語名（その一部を別の略語に直さないため）．
+  ただし，その別の略語をスペルアウトしている箇所では，先に出た略語を使って短く書く．
   """
   findings: list[dict] = []
   patterns = []
   if len(first["japanese"]) >= 3:
+    # 図の訳語の「差動位相偏移変調（DPSK）」のように，略語を添えた名前は対象にしない
     # 「理想低域通過フィルタ」のように前に語が付く場合も拾う．短い名前は別の語の一部になりやすいので拾わない
     isLong = len(first["japanese"]) >= COMPOUND_NAME_LENGTH
-    patterns.append(("" if isLong else rf"(?<!{WORD})") + termPattern(first["japanese"]) + rf"(?! ?[（(] ?(?:{re.escape(name)}|[A-Za-z]))")
+    patterns.append(("" if isLong else rf"(?<!{WORD})") + termPattern(first["japanese"]) + rf"(?! ?[（(] ?(?:{re.escape(name)}(?![A-Za-z])|[A-Z]?[a-z]|[A-Z0-9]+ ?[）)]))")
   if " " in first["english"] or "-" in first["english"]:
     patterns.append("(?i:" + termPattern(re.sub(r"\s+", "", first["english"])) + ")")
   for page in pages:
     if page.number < first["page"].number:
       continue
     offset = first["span"][1] if page.number == first["page"].number else 0
-    protected = [match.span() for longer in longerNames for match in re.finditer(termPattern(longer), page.flow)]
+    protected = [
+      match.span() for longer in longerNames for match in re.finditer(termPattern(longer) + r"(?! ?[（(] ?[A-Z0-9]+ ?[:：])", page.flow)
+    ]
+    headings = headingIndexes(page)
     for pattern in patterns:
       for match in re.compile(pattern).finditer(page.flow, offset):
         if re.search(rf"{re.escape(name)} ?[:：;；] ?$", page.flow[:match.start()]):
           continue
         if any(low <= match.start() and match.end() <= high for low, high in protected):
+          continue
+        if headings.intersection(page.flowRangeToChars(*match.span())):
           continue
         appendFinding(findings, findingAt(
           page, *match.span(), "略語", "C2", f"スペルアウトした後は「{name}」に統一する．", suggestion=name,
@@ -813,7 +855,7 @@ def checkReferences(page: PageText) -> list[dict]:
 
 
 # 番号の直後が助詞なら，キャプションではなく本文の文
-CAPTION_LINE = re.compile(r"^[図表][0-9]+(?:\.[0-9]+)*[a-z]?(?:[（(][a-z][）)])?[^0-9.にはをのがでともからよへ，．].*[^．]．$")
+CAPTION_LINE = re.compile(r"^[図表][0-9]+(?:\.[0-9]+)*[a-z]?(?![（(][a-z][）)][にはをのがでともからよへ，．])(?:[（(][a-z][）)])?[^0-9.にはをのがでともからよへ，．].*[^．]．$")
 
 
 def checkCaptions(page: PageText) -> list[dict]:
@@ -985,6 +1027,8 @@ TEX_LINE_RULES = (
   ("D3", "式の参照", re.compile(r"式\s*~?[(（]?\s*\\ref\{"), "式\\eqref{…} を使うと，括弧も自動で付く"),
   ("D5", "小見出しの装飾", re.compile(r"\\(?:textbf|textgt|textsf|textcolor\{[^}]*\})\{[^}]*\}\s*[:：]|\\(?:textbf|textgt|textsf)\{[^}]*[:：]\}"),
    "本文と同じ書体にし，コロンでなく句点で区切る"),
+  ("H6", "見出し", re.compile(r"^[\s　]*(?:\\noindent\s*)?\\textbf\{[^}]*\}\s*(?:\\\\)?\s*$"),
+   "題や見出しは太字にするのでなく，\\section*{…} などの見出しの命令で書く"),
   ("D7", "図への文字の配置", re.compile(r"\\put\s*\("), "訳語は作図ソフトで図に書き込む"),
   ("D8", "改ページ", re.compile(r"\\(?:newpage|clearpage|pagebreak)\b"), "余白ができるなら外し，図の大きさで調整する"),
   ("D1", "句読点", re.compile(r"[、。]"), "全角の「，」「．」に置き換える"),
@@ -997,12 +1041,18 @@ TEX_LINE_RULES = (
 )
 
 
-def checkTex(path: Path) -> list[dict]:
+# 課題だけで調べる TeX のルール（輪講本編では「解答」などを太字だけの行で書くことがある）
+KADAI_TEX_RULES = {"H6"}
+
+
+def checkTex(path: Path, mode: str) -> list[dict]:
   """TeX の書き方を調べ，ルールごとに1件の付箋にまとめる．"""
   lines = readTexLines(path)
   body = bodyLines(lines)
   findings: list[dict] = []
   for rule, category, pattern, advice in TEX_LINE_RULES:
+    if rule in KADAI_TEX_RULES and mode != "kadai":
+      continue
     hits = [(name, number, match.group()) for name, number, line in body for match in pattern.finditer(line)]
     if hits:
       findings.append(texNote(rule, category, advice, hits, path))
@@ -1091,7 +1141,7 @@ def runChecks(document: Document, mode: str, texPath: Path | None) -> list[dict]
       "全置換", "B1", "資料全体で検索して置き換える．\n" + "\n".join(replaceAll), type="note",
     ))
   if texPath is not None:
-    findings += checkTex(texPath)
+    findings += checkTex(texPath, mode)
   findings.sort(key=lambda item: (item["page"] or 0, item.get("_order", -1)))
   result = []
   for number, finding in enumerate(findings, 1):
